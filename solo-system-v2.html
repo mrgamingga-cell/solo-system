@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Solo System - نظام التطور الشامل (السحابي)</title>
+    
+    <!-- استدعاء مكتبات Firebase السحابية -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+        import { getFirestore, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+
+        // إعدادات الاتصال السحابي الخاصة بك
+        const firebaseConfig = {
+            apiKey: "AIzaSyBkp0lXZ-Rmt0SzaWoECYDhG0uG7W9TMR0",
+            authDomain: "solo-system-3f3c2.firebaseapp.com",
+            projectId: "solo-system-3f3c2",
+            storageBucket: "solo-system-3f3c2.firebasestorage.app",
+            messagingSenderId: "415115475452",
+            appId: "1:415115475452:web:6f7ed3dfee8641a5289a79",
+            measurementId: "G-40N15FDV64"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+
+        // متغيرات النظام الأساسية
+        let xp = 0;
+        let level = 1;
+        let bank = 700;
+        let cash = 900;
+        let wakeTime = 'لم يُحدد';
+        let prayersState = [0, 0, 0, 0, 0];
+        let tasksState = [false, false, false, false, false];
+
+        const prayerNames = ["الفجر", "الظهر", "العصر", "المغرب", "العشاء"];
+
+        // دالة الحفظ التلقائي في السحابة
+        window.manualSave = async function() {
+            try {
+                let dataToSave = {
+                    xp, level, bank, cash, wakeTime, prayersState, tasksState
+                };
+                await setDoc(doc(db, "users", "player_data"), dataToSave);
+                let status = document.getElementById('save-status');
+                if(status) {
+                    status.innerText = "حالة النظام: متصل بالسحابة (محدث) ✓";
+                    status.style.color = "#10b981";
+                }
+            } catch (e) {
+                console.error("خطأ في الحفظ السحابي: ", e);
+                let status = document.getElementById('save-status');
+                if(status) {
+                    status.innerText = "حالة النظام: خطأ في الاتصال السحابي";
+                    status.style.color = "#ef4444";
+                }
+            }
+        };
+
+        // دالة جلب البيانات من السحابة عند فتح التطبيق
+        async function loadDataFromCloud() {
+            try {
+                let status = document.getElementById('save-status');
+                if(status) status.innerText = "حالة النظام: جاري المزامنة...";
+                
+                const docSnap = await getDoc(doc(db, "users", "player_data"));
+                if (docSnap.exists()) {
+                    let data = docSnap.data();
+                    xp = data.xp ?? 0;
+                    level = data.level ?? 1;
+                    bank = data.bank ?? 700;
+                    cash = data.cash ?? 900;
+                    wakeTime = data.wakeTime ?? 'لم يُحدد';
+                    prayersState = data.prayersState ?? [0, 0, 0, 0, 0];
+                    tasksState = data.tasksState ?? [false, false, false, false, false];
+                } else {
+                    await manualSave(); // إنشاء البيانات لأول مرة إذا كانت فارغة
+                }
+                initAppUI();
+                if(status) {
+                    status.innerText = "حالة النظام: متصل بالسحابة (محدث) ✓";
+                    status.style.color = "#10b981";
+                }
+            } catch (e) {
+                console.error("خطأ في الجلب السحابي: ", e);
+                let status = document.getElementById('save-status');
+                if(status) status.innerText = "حالة النظام: يعمل بدون اتصال بالسحابة";
+            }
+        }
+
+        function initAppUI() {
+            updateMoneyDisplay();
+            updateUI();
+            renderPrayers();
+            renderTasks();
+            let wakeElem = document.getElementById('wake-time-val');
+            if(wakeElem) wakeElem.innerText = wakeTime;
+        }
+
+        window.recordWakeUp = function() {
+            let now = new Date();
+            let hours = now.getHours();
+            let minutes = now.getMinutes();
+            let ampm = hours >= 12 ? 'مساءً' : 'صباحاً';
+            hours = hours % 12;
+            hours = hours ? hours : 12;
+            minutes = minutes < 10 ? '0' + minutes : minutes;
+            
+            wakeTime = `${hours}:${minutes} ${ampm} (${now.getFullYear()}/${now.getMonth()+1}/${now.getDate()})`;
+            document.getElementById('wake-time-val').innerText = wakeTime;
+            alert(`☀️ تم تسجيل وقت الاستيقاظ بنجاح: ${wakeTime}.`);
+            manualSave();
+        }
+
+        window.updateMoneyDisplay = function() {
+            let total = bank + cash;
+            document.getElementById('bank-val').innerText = bank;
+            document.getElementById('cash-val').innerText = cash;
+            document.getElementById('total-val').innerText = total.toLocaleString();
+        }
+
+        window.updateUI = function() {
+            if (xp < 0) xp = 0;
+            document.getElementById('xp-val').innerText = xp;
+            document.getElementById('level-val').innerText = level;
+            let bar = document.getElementById('xp-bar');
+            if(bar) bar.style.width = Math.min(xp, 100) + '%';
+        }
+
+        window.renderPrayers = function() {
+            for (let i = 0; i < prayersState.length; i++) {
+                let yesBtn = document.getElementById(`p${i}_yes`);
+                let noBtn = document.getElementById(`p${i}_no`);
+                if(!yesBtn || !noBtn) continue;
+
+                yesBtn.classList.remove('active');
+                noBtn.classList.remove('active');
+
+                if (prayersState[i] === 1) {
+                    yesBtn.classList.add('active');
+                } else if (prayersState[i] === 2) {
+                    noBtn.classList.add('active');
+                }
+            }
+        }
+
+        window.renderTasks = function() {
+            for (let i = 0; i < tasksState.length; i++) {
+                let badge = document.getElementById('t' + i);
+                let li = document.getElementById('t_li_' + i);
+                if(!badge || !li) continue;
+                if (tasksState[i]) {
+                    badge.innerText = "✅";
+                    li.classList.add('task-done');
+                } else {
+                    badge.innerText = "◻️";
+                    li.classList.remove('task-done');
+                }
+            }
+        }
+
+        window.setPrayer = function(index, isYes) {
+            let prevState = prayersState[index];
+            let targetState = isYes ? 1 : 2;
+
+            if (prevState === targetState) return;
+
+            if (prevState === 1) {
+                xp -= 20;
+            } else if (prevState === 2) {
+                xp += 10;
+            }
+
+            prayersState[index] = targetState;
+
+            if (isYes) {
+                xp += 20;
+                alert(`✨ ممتاز! صلاة ${prayerNames[index]} في وقتها. تم منحك +20 XP.`);
+            } else {
+                xp -= 10;
+                alert(`⚠️ تنبيه النظام: فاتتك صلاة ${prayerNames[index]} في وقتها! تم خصم 10 XP.`);
+            }
+
+            checkLevel();
+            updateUI();
+            renderPrayers();
+            manualSave();
+        }
+
+        window.toggleTask = function(index) {
+            tasksState[index] = !tasksState[index];
+            if (tasksState[index]) {
+                xp += 10;
+            } else {
+                xp -= 10;
+            }
+            checkLevel();
+            updateUI();
+            renderTasks();
+            manualSave();
+        }
+
+        function checkLevel() {
+            if (xp >= 100) {
+                level++;
+                xp -= 100;
+                alert('🚨 تنبيه النظام: ترقية مستوى اللاعب! لقد صعدت إلى المستوى Level ' + level);
+            }
+            if (xp < 0) xp = 0;
+        }
+
+        window.modifyMoney = function(type) {
+            let amount = prompt(type === 'income' ? "أدخل مبلغ الدخل المضاف:" : "أدخل مبلغ المصروف المسحوب:");
+            if (amount !== null && amount.trim() !== "" && !isNaN(amount)) {
+                amount = parseFloat(amount);
+                let target = prompt("أين تم التعديل؟ اكتب (ب) للبنك أو (ك) للكاش:");
+                if (target === 'ب' || target === 'B' || target === 'ف') {
+                    if (type === 'income') bank += amount;
+                    else bank -= amount;
+                } else if (target === 'ك' || target === 'K' || target === 'c' || target === 'C') {
+                    if (type === 'income') cash += amount;
+                    else cash -= amount;
+                } else {
+                    alert("اختصار غير صحيح، استخدم (ب) أو (ك) فقط.");
+                    return;
+                }
+                updateMoneyDisplay();
+                manualSave();
+            }
+        }
+
+        window.resetDay = function() {
+            if (confirm("هل تريد بدء يوم جديد وتصفير الصلوات والمهام اليومية؟")) {
+                prayersState = [0, 0, 0, 0, 0];
+                tasksState = [false, false, false, false, false];
+                wakeTime = 'لم يُحدد';
+                document.getElementById('wake-time-val').innerText = wakeTime;
+                updateUI();
+                renderPrayers();
+                renderTasks();
+                manualSave();
+            }
+        }
+
+        // تشغيل الجلب التلقائي عند فتح الصفحة
+        window.onload = function() {
+            loadDataFromCloud();
+        };
+    </script>
+
+    <style>
+        body {
+            background-color: #0b0f19;
+            color: #00f0ff;
+            font-family: 'Courier New', Courier, monospace;
+            padding: 15px;
+            margin: 0;
+        }
+        .system-box {
+            border: 2px solid #00f0ff;
+            box-shadow: 0 0 20px rgba(0, 240, 255, 0.3);
+            background-color: #111827;
+            padding: 20px;
+            border-radius: 10px;
+            max-width: 600px;
+            margin: auto;
+        }
+        h1 {
+            text-align: center;
+            font-size: 20px;
+            border-bottom: 1px dashed #00f0ff;
+            padding-bottom: 10px;
+            color: #fff;
+        }
+        .top-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 15px;
+            background: #1f2937;
+            padding: 10px;
+            border-radius: 6px;
+        }
+        .top-actions {
+            display: flex;
+            gap: 8px;
+        }
+        .save-btn {
+            background: #2563eb;
+            color: #fff;
+            border: none;
+            padding: 8px 12px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-family: 'Courier New', Courier, monospace;
+            font-weight: bold;
+            font-size: 13px;
+        }
+        .wake-btn {
+            background: #6366f1;
+            color: #fff;
+            border: none;
+            padding: 8px 12px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-family: 'Courier New', Courier, monospace;
+            font-weight: bold;
+            font-size: 13px;
+        }
+        .status-grid {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin: 15px 0;
+            font-size: 14px;
+            background: #1f2937;
+            padding: 12px;
+            border-radius: 6px;
+        }
+        .progress-container {
+            background: #1f2937;
+            padding: 10px;
+            border-radius: 6px;
+            margin-bottom: 15px;
+            font-size: 14px;
+        }
+        .progress-bar {
+            background: #374151;
+            border-radius: 5px;
+            overflow: hidden;
+            height: 10px;
+            margin-top: 5px;
+        }
+        .progress-fill {
+            background: #00f0ff;
+            height: 100%;
+            width: 0%;
+            transition: 0.3s;
+        }
+        .money-box {
+            background: #064e3b;
+            padding: 12px;
+            border: 1px solid #10b981;
+            color: #34d399;
+            border-radius: 6px;
+            margin: 15px 0;
+            font-size: 14px;
+        }
+        .money-controls {
+            display: flex;
+            gap: 10px;
+            margin-top: 10px;
+        }
+        .money-controls button {
+            background: #10b981;
+            color: #fff;
+            border: none;
+            padding: 5px 10px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-family: 'Courier New', Courier, monospace;
+            font-weight: bold;
+        }
+        .money-controls button.expense {
+            background: #ef4444;
+        }
+        .section-title {
+            color: #f3f4f6;
+            font-size: 16px;
+            margin-top: 15px;
+            border-right: 3px solid #00f0ff;
+            padding-right: 8px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .task-list {
+            list-style: none;
+            padding: 0;
+        }
+        .task-list li {
+            background: #1f2937;
+            margin: 8px 0;
+            padding: 10px 12px;
+            border-right: 4px solid #00f0ff;
+            border-radius: 6px;
+            font-size: 14px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .prayer-actions {
+            display: flex;
+            gap: 8px;
+        }
+        .prayer-btn {
+            background: #374151;
+            color: #fff;
+            border: 1px solid #4b5563;
+            padding: 4px 12px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 13px;
+            transition: 0.2s;
+        }
+        .prayer-btn.yes.active {
+            background: #10b981;
+            border-color: #10b981;
+            font-weight: bold;
+        }
+        .prayer-btn.no.active {
+            background: #ef4444;
+            border-color: #ef4444;
+            font-weight: bold;
+        }
+        .photo-quest {
+            border-right-color: #f59e0b !important;
+            color: #fef08a;
+        }
+        .task-list li.task-done {
+            border-right-color: #10b981;
+            background: #064e3b33;
+        }
+        .reset-btn {
+            background: #374151;
+            color: #9ca3af;
+            border: 1px solid #4b5563;
+            padding: 5px 10px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="system-box">
+        <h1>[ نظام التطور الشامل - Solo System ]</h1>
+        
+        <div class="top-bar">
+            <div>
+                <div style="font-size: 12px; color: #10b981;" id="save-status">حالة النظام: جاري الاتصال بالسحابة...</div>
+                <div style="font-size: 11px; color: #a5b4fc; margin-top: 3px;">الاستيقاظ: <span id="wake-time-val">لم يُحدد</span></div>
+            </div>
+            <div class="top-actions">
+                <button class="wake-btn" onclick="recordWakeUp()">☀️ استيقاظ الآن</button>
+                <button class="save-btn" onclick="manualSave()">💾 حفظ يدوي</button>
+            </div>
+        </div>
+
+        <div class="status-grid">
+            <div>اللاعب: <strong>المصور المحترف</strong></div>
+            <div>المستوى: <span id="level-val">1</span></div>
+        </div>
+
+        <div class="progress-container">
+            نقاط الخبرة (XP): <span id="xp-val">0</span> / 100
+            <div class="progress-bar"><div class="progress-fill" id="xp-bar"></div></div>
+        </div>
+        
+        <div class="money-box">
+            <strong>[ خزنة الثروة والمشاريع ]:</strong><br>
+            - الحساب البنكي: <span id="bank-val">700</span> ريال<br>
+            - الكاش اليدوي: <span id="cash-val">900</span> ريال<br>
+            - الإجمالي: <strong id="total-val">1,600</strong> ريال (الهدف: 10,000 ريال)
+            
+            <div class="money-controls">
+                <button onclick="modifyMoney('income')">+ إضافة دخل</button>
+                <button class="expense" onclick="modifyMoney('expense')">- تسجيل مصروف</button>
+            </div>
+        </div>
+        
+        <div class="section-title">مهمة الصلوات الخمس (هل صليت في وقتها؟):</div>
+        <ul class="task-list" id="prayer-list">
+            <li>
+                <span>🕌 صلاة الفجر</span>
+                <div class="prayer-actions">
+                    <button class="prayer-btn yes" id="p0_yes" onclick="setPrayer(0, true)">نعم</button>
+                    <button class="prayer-btn no" id="p0_no" onclick="setPrayer(0, false)">لا</button>
+                </div>
+            </li>
+            <li>
+                <span>🕌 صلاة الظهر</span>
+                <div class="prayer-actions">
+                    <button class="prayer-btn yes" id="p1_yes" onclick="setPrayer(1, true)">نعم</button>
+                    <button class="prayer-btn no" id="p1_no" onclick="setPrayer(1, false)">لا</button>
+                </div>
+            </li>
+            <li>
+                <span>🕌 صلاة العصر</span>
+                <div class="prayer-actions">
+                    <button class="prayer-btn yes" id="p2_yes" onclick="setPrayer(2, true)">نعم</button>
+                    <button class="prayer-btn no" id="p2_no" onclick="setPrayer(2, false)">لا</button>
+                </div>
+            </li>
+            <li>
+                <span>🕌 صلاة المغرب</span>
+                <div class="prayer-actions">
+                    <button class="prayer-btn yes" id="p3_yes" onclick="setPrayer(3, true)">نعم</button>
+                    <button class="prayer-btn no" id="p3_no" onclick="setPrayer(3, false)">لا</button>
+                </div>
+            </li>
+            <li>
+                <span>🕌 صلاة العشاء</span>
+                <div class="prayer-actions">
+                    <button class="prayer-btn yes" id="p4_yes" onclick="setPrayer(4, true)">نعم</button>
+                    <button class="prayer-btn no" id="p4_no" onclick="setPrayer(4, false)">لا</button>
+                </div>
+            </li>
+        </ul>
+
+        <div class="section-title" style="margin-top: 20px;">
+            <span>المهام اليومية الأخرى:</span>
+            <button class="reset-btn" onclick="resetDay()">إعادة ضبط اليوم</button>
+        </div>
+        <ul class="task-list" id="tasks">
+            <li onclick="toggleTask(0)" id="t_li_0"><span>🚶 المشي اليومي أو دراجة منزلية</span> <span id="t0">◻️</span></li>
+            <li onclick="toggleTask(1)" id="t_li_1"><span>💪 تمارين الضغط (مرتان يومياً)</span> <span id="t1">◻️</span></li>
+            <li onclick="toggleTask(2)" id="t_li_2"><span>📖 قراءة القرآن/كتاب + كتابة فقرة (عمة / تاريخي)</span> <span id="t2">◻️</span></li>
+            <li onclick="toggleTask(3)" id="t_li_3"><span>🎬 ضبط الترفيه (ساعة تلفزيون، بلا إهدار للجوال)</span> <span id="t3">◻️</span></li>
+            <li onclick="toggleTask(4)" id="t_li_4" class="photo-quest"><span>🎯 مهمة المصور المالي (فري لانس / صور / بحث)</span> <span id="t4">◻️</span></li>
+        </ul>
+    </div>
+
+</body>
+</html>
